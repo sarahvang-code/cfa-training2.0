@@ -9,6 +9,13 @@ export const titles=['Welcome & Restaurant Tour','BOH Food Safety','Primary','Se
 const starter=[['Clock in and meet your trainer','Restaurant tour','Uniform and handwashing expectations'],['Handwashing and glove use','Temperature checks','Prevent cross-contamination'],['Set up the primary station','Practice order assembly'],['Set up the secondary station','Practice station handoffs'],['Equipment overview','Safe operation and cleaning'],['Prepare the breading station','Review safe handling'],['Prepare the fry station','Review timers and holding procedures'],['Review restaurant safety expectations','Complete the trainer assessment'],['Complete station cleaning','Review the closing checklist']];
 export function seed(){const categories=titles.map((title,i)=>({id:`c${i}`,title,description:i===0?'A great first day starts here.':'Practice the essentials with your trainer.',position:i}));const items=starter.flatMap((a,i)=>a.map((title,j)=>({id:`i${i}-${j}`,category_id:`c${i}`,section:i===0?'Welcome':'Station essentials',title,notes:'Example checklist item. Replace with your restaurant’s approved training.',link:'',position:j})));return {categories,items,members:[{id:'m1',name:'Alex Morgan',role:'Team member',auth_user_id:null},{id:'m2',name:'Jordan Lee',role:'Team member',auth_user_id:null},{id:'m3',name:'Taylor Reed',role:'Team member',auth_user_id:null}],progress:[],settings:{name:'Restaurant Training'}};}
 export function stats(data,memberId,categoryId,department){const categoryIds=data.categories.filter(c=>!department||c.department===department).map(c=>c.id);const items=data.items.filter(i=>!i.hidden&&categoryIds.includes(i.category_id)&&(!categoryId||i.category_id===categoryId));const trained=items.filter(i=>data.progress.some(p=>p.member_id===memberId&&p.item_id===i.id&&p.status==='Trained')).length;const started=items.filter(i=>data.progress.some(p=>p.member_id===memberId&&p.item_id===i.id&&p.status!=='Not started')).length;return {total:items.length,trained,started,percent:items.length?Math.round(trained/items.length*100):0,status:items.length&&trained===items.length?'Trained':started?'In Training':'Not started'};}
+export const needsTraining='Needs Additional Training';
+function followUpNotes(status, notes){
+ if(status!==needsTraining)return {};
+ const follow_up=typeof notes==='string'?notes.trim():'';
+ if(!follow_up||follow_up.length>2000)throw Error('Enter trainer notes of up to 2,000 characters.');
+ return {follow_up};
+}
 export const trainingAreas=Object.freeze(['FOH','BOH','BOTH']);
 export function memberTrainingArea(member){return trainingAreas.includes(member?.training_area)?member.training_area:'UNASSIGNED';}
 export function memberInDepartment(member,department){
@@ -303,21 +310,26 @@ export class TrainingStore{
   }
   await this.save('members',{...member,...fields});
  }
- async recordProgress(memberId,itemId,status){
+ async recordProgress(memberId,itemId,status,notes){
   if(!this.canTrain())throw Error('Only trainers and owners can record progress.');
+  const followUp=followUpNotes(status,notes);
   if(this.trainerSession){
-   await this.trainerRequest('save_progress',{member_id:memberId,item_id:itemId,status});await this.load();return;
+   await this.trainerRequest('save_progress',{member_id:memberId,item_id:itemId,status,...followUp});await this.load();return;
   }
-  await this.save('progress',{member_id:memberId,item_id:itemId,status,updated_at:new Date().toISOString(),
+  await this.save('progress',{member_id:memberId,item_id:itemId,status,...followUp,updated_at:new Date().toISOString(),
    ...(this.session?.user?.id?{recorded_by:this.session.user.id}:{})});
  }
- async setOverallStatus(memberId,department,status){
+ async setOverallStatus(memberId,department,status,notes){
   if(!this.canTrain())throw Error('Only trainers and owners can record progress.');
+  const followUp=followUpNotes(status,notes);
   if(this.trainerSession){
-   await this.trainerRequest('save_overall',{member_id:memberId,department,status});await this.load();return;
+   await this.trainerRequest('save_overall',{member_id:memberId,department,status,...followUp});await this.load();return;
   }
-  if(!['FOH','BOH'].includes(department)||!['In Training','Trained'].includes(status))throw Error('Choose a valid training status.');
-  await this.updateMemberFields(memberId,{['status_'+department.toLowerCase()]:status});
+  if(!['FOH','BOH'].includes(department)||!['In Training','Trained',needsTraining].includes(status))throw Error('Choose a valid training status.');
+  const area=department.toLowerCase();
+  const fields={['status_'+area]:status};
+  if(followUp.follow_up)fields['follow_up_'+area]=followUp.follow_up;
+  await this.updateMemberFields(memberId,fields);
  }
  async save(table,row){if(table==='progress'&&!this.canTrain())throw Error('Only trainers and owners can record progress.');if(['categories','items','settings'].includes(table)&&!this.canEdit())throw Error('Only the owner can edit training.');if(table==='members'&&!this.canManageTeam())throw Error(this.trainerSession?'The shared trainer code cannot manage team members.':'Only trainers and owners can manage team members.');if(this.cloud){await this.request('/rest/v1/'+table+(table==='progress'?'?on_conflict=member_id,item_id':''),{method:'POST',body:row,prefer:'resolution=merge-duplicates,return=representation'});await this.load();return;}if(table==='settings')this.data.settings=row;else{const rows=this.data[table];const index=rows.findIndex(r=>table==='progress'?r.member_id===row.member_id&&r.item_id===row.item_id:r.id===row.id);if(index<0)rows.push(row);else rows[index]={...rows[index],...row};}this.persist();}
  async remove(table,id){if(table==='members'?!this.canManageTeam():!this.canEdit())throw Error('You do not have permission to delete this record.');if(this.cloud){await this.request(`/rest/v1/${table}?id=eq.${encodeURIComponent(id)}`,{method:'DELETE'});await this.load();return;}this.data[table]=this.data[table].filter(r=>r.id!==id);if(table==='categories'){const removed=this.data.items.filter(i=>i.category_id===id).map(i=>i.id);this.data.items=this.data.items.filter(i=>i.category_id!==id);this.data.progress=this.data.progress.filter(p=>!removed.includes(p.item_id));}if(table==='items')this.data.progress=this.data.progress.filter(p=>p.item_id!==id);if(table==='members')this.data.progress=this.data.progress.filter(p=>p.member_id!==id);this.persist();}

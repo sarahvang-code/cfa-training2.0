@@ -46,7 +46,7 @@ export function createTrainerHandler({projectUrl, serviceKey, transport = fetch}
         const {done, value} = await reader.read();
         if (done) break;
         size += value.byteLength;
-        if (size > 1024) {
+        if (size > 16384) {
           await reader.cancel();
           return fail('invalid_request');
         }
@@ -78,11 +78,11 @@ export function createTrainerHandler({projectUrl, serviceKey, transport = fetch}
         input.member_id = data.member_id;
         if (action === 'save_progress') {
           if (typeof data.item_id !== 'string' || !data.item_id || data.item_id.length > 160 ||
-              !['Not started','In Training','Trained'].includes(data.status)) return fail('invalid_request');
+              !['Not started','In Training','Trained','Needs Additional Training'].includes(data.status)) return fail('invalid_request');
           input.item_id = data.item_id;
           input.status = data.status;
         } else if (action === 'save_overall') {
-          if (!['BOH','FOH'].includes(data.department) || !['In Training','Trained'].includes(data.status)) {
+          if (!['BOH','FOH'].includes(data.department) || !['In Training','Trained','Needs Additional Training'].includes(data.status)) {
             return fail('invalid_request');
           }
           input.department = data.department;
@@ -92,6 +92,11 @@ export function createTrainerHandler({projectUrl, serviceKey, transport = fetch}
           input.training_area = data.training_area;
         }
       }
+    }
+    if (input.status === 'Needs Additional Training') {
+      const notes = typeof data.follow_up === 'string' ? data.follow_up.trim() : '';
+      if (!notes || notes.length > 2000) return fail('invalid_request');
+      input.follow_up = notes;
     }
     if (!projectUrl || !serviceKey) return fail('unavailable');
 

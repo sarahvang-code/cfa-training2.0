@@ -344,3 +344,14 @@ dialog{max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);padding:clamp
  .training-celebration .celebration-close{top:4px;right:4px}
 }
 @media(hover:none){.reference-menu .training-tile:hover{transform:none}}
+
+.training-follow-up {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #fff5e7;
+  color: #5c4028;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+.item-info select[data-status] { width: min(100%, 275px); }
